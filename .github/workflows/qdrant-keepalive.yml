@@ -1,0 +1,39 @@
+# Keeps the free Qdrant Cloud cluster (aitaxbot-rag) from being suspended.
+#
+# Qdrant suspends a free cluster after 1 week with no requests and deletes it
+# 4 weeks later. GET /api/ai/health calls Qdrant (getCollections +
+# getCollection), so hitting it once a day counts as activity.
+#
+# The job fails only when Qdrant itself is unreachable, so GitHub emails a
+# failure notice when the cluster needs attention. A Gemini hiccup alone
+# (health returns 503 with "qdrant": true) does not fail it.
+#
+# Note: GitHub pauses scheduled workflows in a repo with no commits for
+# 60 days. It emails a warning first; re-enable from the Actions tab.
+
+name: Qdrant keep-alive
+
+on:
+  schedule:
+    - cron: "30 3 * * *" # 09:00 IST every day
+  workflow_dispatch: {}
+
+permissions: {}
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Call the AI health check
+        env:
+          HEALTH_URL: https://www.aitaxbot.co.in/api/ai/health
+        run: |
+          body="$(curl -sS --max-time 60 --retry 3 --retry-delay 20 "$HEALTH_URL" || true)"
+          echo "Response: $body"
+          qdrant="$(printf '%s' "$body" | jq -r '.qdrant // false' 2>/dev/null || echo false)"
+          if [ "$qdrant" != "true" ]; then
+            echo "::error::Qdrant was not reachable from $HEALTH_URL. Check the aitaxbot-rag cluster in Qdrant Cloud."
+            exit 1
+          fi
+          echo "Qdrant reachable; cluster stays active."
